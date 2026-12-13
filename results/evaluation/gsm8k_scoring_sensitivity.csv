@@ -1,0 +1,8 @@
+method,seed,n,correct_frozen_parser,acc_frozen_parser,correct_official_rule,acc_official_rule,no_answer_frozen_parser,no_official_answer,hit_512_token_cap,answers_from_explicit_phrase_fallback
+base,base,1319,295,0.2237,0,0.0000,165,1318,1079,1153
+full,0,1319,471,0.3571,471,0.3571,16,15,15,0
+full,1,1319,484,0.3669,484,0.3669,19,19,19,0
+lora,0,1319,459,0.3480,459,0.3480,28,27,27,0
+lora,1,1319,470,0.3563,470,0.3563,36,37,36,0
+qlora,0,1319,450,0.3412,450,0.3412,42,39,40,0
+qlora,1,1319,457,0.3465,457,0.3465,27,26,26,0

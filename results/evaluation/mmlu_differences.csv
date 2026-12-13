@@ -1,0 +1,5 @@
+contrast,accuracy_difference
+full_minus_fp16base,-0.05438596491228076
+lora_minus_fp16base,-0.02280701754385972
+qlora_minus_nf4base,-0.0368421052631579
+nf4base_minus_fp16base,-0.056140350877193046

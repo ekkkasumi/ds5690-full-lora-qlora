@@ -1,0 +1,7 @@
+run,trainable_M,peak_GB,minutes,val_ep1,val_ep2,method
+full_lr1e-05_seed0,494.032768,10.6,30.9,0.4236,0.4324,full
+full_lr1e-05_seed1,494.032768,10.6,30.3,0.426,0.4321,full
+lora_lr0.0002_seed0,8.798208,4.4,49.1,0.4216,0.4241,lora
+lora_lr0.0002_seed1,8.798208,4.4,57.2,0.4223,0.424,lora
+qlora_lr0.0002_seed0,8.798208,3.1,65.7,0.4446,0.4433,qlora
+qlora_lr0.0002_seed1,8.798208,3.1,76.8,0.4455,0.4427,qlora

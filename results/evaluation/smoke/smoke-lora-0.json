@@ -1,0 +1,23 @@
+{
+  "data_revision": "740312add88f781978c0658806c59bc2815b9866",
+  "base_revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "dataset": "openai/gsm8k",
+  "split": "train",
+  "ids": [
+    6447,
+    6827,
+    39,
+    4229,
+    5594,
+    2200,
+    1029,
+    6375,
+    2006,
+    3925,
+    3605,
+    1168
+  ],
+  "sampling_seed": 5690,
+  "checkpoint": "/content/drive/.shortcut-targets-by-id/1m75Sb6JpRT9JJGEySVSshOfAMs1iifoD/genai_final_project/runs/lora_lr0.0002_seed0",
+  "cap": 512
+}
