@@ -1,0 +1,4 @@
+method,n,correct_both_seeds,correct_either_seed,seeds_disagree,correct_seed0,correct_seed1
+full,1319,346,609,263,471,484
+lora,1319,362,567,205,459,470
+qlora,1319,356,551,195,450,457

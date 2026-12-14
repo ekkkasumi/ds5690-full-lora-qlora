@@ -4,14 +4,13 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
 **Team:** Josh Giobbi, Qinxia Wang
 **Video:** TODO (add link)
 
-**Draft for team review:** Josh has not yet confirmed the training description, contribution table, or final interpretation. The video link is pending.
-
 ## Key findings
 
-- **Task accuracy is statistically indistinguishable across methods.** On all 1,319 GSM8K test problems, the two-seed means are Full **36.20%**, LoRA **35.22%**, and QLoRA **34.38%**. Every pairwise difference is under 2 points, and every 95% interval includes zero (Table 4).
-- **Memory differs a lot.** Training peak GPU memory was 10.6 GB for Full, 4.4 GB for LoRA, and 3.1 GB for QLoRA. LoRA reached Full's accuracy (within noise) using about 40% of Full's peak memory and 1.8% of its trainable parameters.
-- **On a 285-question MMLU sample, every tuned model scored below its matching base.** Only Full's drop (−5.4 points) has an interval that excludes zero. Most of QLoRA's raw gap to the FP16 base (−9.3 points) is already present in the untuned NF4 base (−5.6 points), so it reflects 4-bit quantization more than fine-tuning.
+- **We cannot separate the three methods on task accuracy.** On all 1,319 GSM8K test problems, the two-seed means are Full **36.20%**, LoRA **35.22%**, and QLoRA **34.38%**. Every pairwise difference is under 2 points and every 95% interval includes zero (Table 4). The nominal ordering (Full > LoRA > QLoRA) is the same in both seeds, but the two seeds of a single method disagree on 195–263 individual problems, far more than the 11–24-problem gaps between methods (Table 5). We therefore treat the ordering as suggestive, not established.
+- **Memory differs a lot.** Training peak GPU memory was 10.6 GB for Full, 4.4 GB for LoRA, and 3.1 GB for QLoRA. LoRA matched Full's accuracy (within noise) using about 40% of Full's peak memory and 1.8% of its trainable parameters.
+- **On a 285-question MMLU sample, every tuned model scored below its matching base.** Only Full's drop (−5.4 points) has an interval that excludes zero. Most of QLoRA's raw gap to the FP16 base (−9.3 points) is already present in the untuned NF4 base (−5.6 points), so it reflects 4-bit quantization more than fine-tuning. A post-hoc correction for answer-letter bias shrinks every drop but keeps the same ordering (Table 6).
 - **Validation loss did not predict test accuracy differences.** LoRA's validation loss was equal to or slightly below Full's, yet Full's accuracy was nominally higher. Both differences are tiny.
+- **Fine-tuning did not clearly beat good prompting.** The Qwen2.5 report gives about 41.6% for the untuned 0.5B model on GSM8K with 4-shot prompting. Our tuned models score 34–36% under a different protocol (zero-shot, our prompt, greedy decoding), so the numbers are not directly comparable, but we make no claim that fine-tuning improved on the base model's ability.
 
 ---
 
@@ -34,7 +33,7 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
 
 **Course connection.** This project applies the Module 2 material: training and supervised fine-tuning (weeks 7–8) and parameter-efficient fine-tuning (week 9). It also exercises the course goal of evaluating what evidence does and does not show.
 
-## 2. Methods and experimental design
+## 2. Methods
 
 ### Model and data
 
@@ -56,14 +55,18 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
 **Shared training setup**
 - **Prompt:** `Question: {question}\nAnswer: ` followed by the worked solution and an end-of-text token. Loss is computed on answer tokens only.
 - **Schedule:** 2 epochs, effective batch 32 (2 × 16 accumulation steps), 436 optimizer steps.
-- **Optimizer:** AdamW, cosine schedule with 3% warmup, gradient clipping at 1.0.
-- **Precision:** fp16 mixed precision (T4), gradient checkpointing, max length 512.
+- **Optimizer:** AdamW (weight decay 0), cosine schedule with 3% warmup, gradient clipping at 1.0.
+- **Precision:** fp16 mixed precision with fp32 master weights (T4 GPUs lack bf16), gradient checkpointing, max length 512.
 - **Learning rates:** 1e-5 (Full) and 2e-4 (LoRA, QLoRA). These are common defaults and were **not tuned**.
-- **Seeds:** 0 and 1 per condition.
+- **Seeds:** 0 and 1 per condition. The seed controls data order and adapter initialization; the data splits are fixed and shared.
 - **Hardware:** one Colab T4.
-- **Checkpoints:** the final epoch is evaluated.
+- **Checkpoints:** the final epoch is evaluated (not the best epoch). LoRA and QLoRA save adapters only; Full saves fp16 weights.
+- **One interruption:** the first QLoRA seed-0 run was cut off by a Colab disconnect. It was rerun from scratch with identical settings, and the reported numbers come from the clean rerun.
+- **Code:** `train.py` handles all three methods (`--method full|lora|qlora`), logs parameter counts, peak GPU memory, wall time and per-epoch validation loss to `metrics.json`, and skips runs that already have a `metrics.json`.
 
-### Evaluation design
+## 3. Evaluation
+
+Evaluation was designed and run by Qinxia. The test set was used only here.
 
 | Model evaluated | How it is loaded |
 |---|---|
@@ -80,7 +83,7 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
 - **Scoring rule 1 (pre-planned primary): the official GSM8K rule** from `openai/grade-school-math`. Take the number after the first `#### `, remove commas, and require an exact string match with the gold answer.
 - **Scoring rule 2 (frozen harness parser).** Defined after a 12-question validation smoke run and before any test predictions were read (`eval/gsm8k_parser.py`). It ignores any self-generated "Question:" that follows the answer, takes the last line-initial `####` before that point, and otherwise accepts an explicit "The answer is N" / "Final answer: N".
 - Under both rules, a missing answer counts as wrong and is reported separately.
-- The two rules give **identical scores for all six fine-tuned runs.** They differ only for the untuned base model, which almost never writes `####` (Section 3.1).
+- The two rules give **identical scores for all six fine-tuned runs.** They differ only for the untuned base model, which almost never writes `####` (Section 4.1).
 
 **MMLU-285 (retention proxy).**
 - A fixed sample of 5 test questions from each of the 57 subjects (285 total), drawn from `cais/mmlu` (`all`, revision `c30699e8356da336a370243923dbaf21066bb9fe`) with `random.Random(5690)`.
@@ -96,12 +99,15 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
   - Peak memory is `torch.cuda.max_memory_allocated`, in GB = 10⁹ bytes.
   - Wall time is from shared Colab sessions and is descriptive only.
 
+**Pre-planned vs. exploratory analyses.** The official scoring rule, the parser, and the 512-token cap were fixed before test predictions were read. The bootstrap intervals (Table 4) and three further analyses were produced afterward from the saved per-question outputs, so treat them as supplementary: accuracy among problems that terminated (Table 5a), seed-to-seed agreement (Table 5b), and the answer-letter correction for MMLU (Table 6). The last three are exploratory (`scripts/extra_analysis.py`, CPU only).
+
 **Fairness and integrity controls.**
 - Same prompts, decoding, cap, batch size, and question IDs for every model.
 - The test set was never used to choose settings.
 - Every run writes a manifest with the base, dataset, and checkpoint revisions, the IDs, and the cap.
 - All 15 test runs completed (attempt log, exit code 0).
 - The question text and gold answer of every GSM8K test item match the official `test.jsonl`.
+- Independent recheck: all GSM8K scores were recomputed from the saved raw outputs with both scoring rules and match Table 1 exactly.
 
 **Environment.** Pinned to the training-time library versions: `transformers==5.27.0`, `peft==0.22.0`, `bitsandbytes==0.51.0`, `datasets==5.2.0`, `accelerate==1.16.0`. The pin matters for correctness:
 - Transformers 4.57 misreads the Full checkpoint's `rope_parameters` and silently uses a RoPE base of 10,000 instead of 1,000,000, which affects only Full.
@@ -109,9 +115,9 @@ Final project for DS 5690 *Generative AI Models in Theory and Practice* (Vanderb
 
 The notebook's preflight cell (output saved in `notebooks/DS5690_Evaluation_v2.ipynb`) recorded PyTorch 2.14.1+cu130 (CUDA 13.0) on a Tesla T4 with those package versions, and passed a GPU NF4 `Linear4bit` forward pass before any evaluation ran.
 
-## 3. Results
+## 4. Results
 
-### 3.1 GSM8K test accuracy (1,319 problems)
+### 4.1 GSM8K test accuracy (1,319 problems)
 
 **Table 1.** Accuracy per seed and two-seed mean. The official rule and the frozen parser give identical numbers for every fine-tuned run.
 
@@ -128,7 +134,7 @@ The notebook's preflight cell (output saved in `notebooks/DS5690_Evaluation_v2.i
 
 The base's number therefore mostly measures answer *format*, not math ability, and we do not use it to quantify fine-tuning gains. Details are in `results/evaluation/gsm8k_scoring_sensitivity.csv`.
 
-### 3.2 MMLU-285 retention proxy
+### 4.2 MMLU-285 retention proxy
 
 **Table 2.** Accuracy on the fixed 285-question sample.
 
@@ -140,7 +146,7 @@ The base's number therefore mostly measures answer *format*, not math ability, a
 | LoRA | 48.42% (138) | 49.47% (141) | 48.95% |
 | QLoRA | 42.11% (120) | 41.75% (119) | 41.93% |
 
-### 3.3 Training cost (from training logs; Josh)
+### 4.3 Training cost (from training logs)
 
 **Table 3.** Means over seeds 0 and 1. Per-run values are in `results/training_summary.csv`.
 
@@ -150,9 +156,11 @@ The base's number therefore mostly measures answer *format*, not math ability, a
 | LoRA | 8.8M | 4.4 | 53.2 | 0.4220 | 0.4241 |
 | QLoRA | 8.8M | 3.1 | 71.3 | 0.4451 | 0.4430 |
 
-### 3.4 How large are the differences? (paired bootstrap)
+Validation loss rises from epoch 1 to epoch 2 for Full in both seeds (+0.009, +0.006), barely moves for LoRA (+0.003, +0.002), and does not rise for QLoRA.
 
-**Table 4.** Question-level paired bootstrap: 10,000 resamples, tuned models averaged over seeds. These intervals capture test-sample uncertainty only. With two seeds we cannot estimate training-run variance well; the observed seed-to-seed spread is about 0.5–1 point.
+### 4.4 How large are the differences? (paired bootstrap)
+
+**Table 4.** Question-level paired bootstrap: 10,000 resamples, tuned models averaged over seeds. These intervals capture test-sample uncertainty only. They treat each trained model as fixed, so they understate training-run variance (see Table 5).
 
 | Benchmark | Contrast | Difference | 95% interval |
 |---|---|---:|---|
@@ -167,7 +175,41 @@ The base's number therefore mostly measures answer *format*, not math ability, a
 
 All numbers are in percentage points. The full table is in `results/evaluation/paired_bootstrap_ci.csv`, produced by `scripts/supplementary_analysis.py` from the committed outputs (CPU only, no inference).
 
-### 3.5 Figures
+### 4.5 Additional analyses (exploratory, from saved outputs)
+
+**Table 5a. GSM8K accuracy overall vs. among problems that finished before the 512-token cap.** None of the runaway generations was correct (0 of 163 across the six runs), so excluding them only changes the denominator.
+
+| Method | Overall (mean) | Among terminated (mean) | Capped problems (s0 / s1) |
+|---|---:|---:|---:|
+| Full | 36.20% | 36.68% | 15 / 19 |
+| LoRA | 35.22% | 36.08% | 27 / 36 |
+| QLoRA | 34.38% | 35.26% | 40 / 26 |
+
+Part of the gap between methods comes from runaway generation (LoRA and QLoRA fail to stop more often), not from the reasoning itself. The ordering is unchanged.
+
+**Table 5b. Per-question agreement between the two seeds of each method.**
+
+| Method | Correct in both seeds | Correct in either seed | Seeds disagree | Correct, seed 0 / seed 1 |
+|---|---:|---:|---:|---:|
+| Full | 346 | 609 | 263 | 471 / 484 |
+| LoRA | 362 | 567 | 205 | 459 / 470 |
+| QLoRA | 356 | 551 | 195 | 450 / 457 |
+
+Two training seeds of the same method disagree on 15–20% of the problems, even though their totals differ by only 7–13 problems. The accuracy gaps between methods (11–24 problems, using two-seed means) are much smaller than this seed-to-seed churn, which is why we do not claim a ranking.
+
+**Table 6. MMLU answer-letter bias and a post-hoc correction.** Gold answers are "A" on 22.5% of the sample. "Corrected" subtracts each model's mean per-letter log-probability (over the 285 items, no labels used) before choosing the letter.
+
+| Model | Picks "A" (s0 / s1) | Raw accuracy (mean) | Letter-corrected accuracy (mean) |
+|---|---:|---:|---:|
+| FP16 base | 19.6% | 51.23% | 51.23% |
+| NF4 base | 14.4% | 45.61% | 46.32% |
+| Full | 33.7% / 35.1% | 45.79% | 47.37% |
+| LoRA | 27.4% / 21.4% | 48.95% | 50.35% |
+| QLoRA | 31.9% / 26.3% | 41.93% | 44.56% |
+
+Change versus the matching base (raw → corrected): Full −5.44 → −3.86; LoRA −2.28 → −0.88; QLoRA vs. NF4 −3.68 → −1.75; NF4 vs. FP16 −5.61 → −4.91. All tuned models over-pick "A" relative to the base, so part of every drop reflects letter preference and not lost knowledge. The ordering (Full worst, LoRA best, QLoRA between) is unchanged. This correction is post hoc, on 285 items, and no interval is attached to it. Per-run values are in `results/evaluation/mmlu_letter_bias.csv`.
+
+### 4.6 Figures
 
 ![Accuracy, training memory and training time](results/figures/figure_task_cost.png)
 *GSM8K two-seed mean accuracy beside training peak memory and training wall time. Memory and time come from training logs, not inference.*
@@ -176,9 +218,9 @@ All numbers are in percentage points. The full table is in `results/evaluation/p
 *MMLU-285: each tuned model next to its matching base. FP16 base is the control for Full and LoRA; NF4 base is the control for QLoRA.*
 
 ![Validation loss](results/figures/figure_validation_loss.png)
-*Validation loss by epoch (two-seed mean, band = seed range). Validation loss is not test accuracy.*
+*Validation loss by epoch (two-seed mean, band = seed range). The y-axis is truncated to 0.42–0.45, so the gaps look larger than they are. Validation loss is not test accuracy.*
 
-### 3.6 One real test problem, four models
+### 4.7 One real test problem, four models
 
 GSM8K test item 0, seed-0 checkpoints, raw outputs as generated:
 
@@ -193,12 +235,16 @@ GSM8K test item 0, seed-0 checkpoints, raw outputs as generated:
 
 The example shows the two behaviors that drive the base-model result: no `####` format, and runaway generation. One item is an illustration, not evidence of a method difference. Full raw outputs for every item are in `results/evaluation/gsm-*-*.jsonl`.
 
-## 4. Discussion
+## 5. Discussion
 
 **Does LoRA's matching validation loss translate into matching test accuracy?** Yes, within our resolution.
 - LoRA and Full differ by 0.99 points on GSM8K, with interval [−0.83, +2.81].
 - QLoRA's slightly higher validation loss (+0.02) goes with a nominally lower accuracy, but that gap is not distinguishable from zero either.
 - At this scale and training budget, the choice of method mattered much less for task accuracy than for memory.
+
+**How much weight can the accuracy ordering bear?** Little. Full ≥ LoRA ≥ QLoRA holds in both seeds, and excluding runaway generations shrinks the gaps slightly (Full − LoRA from 0.99 to 0.60 points). But each method's two seeds disagree on 195–263 individual problems (Table 5b), and our bootstrap intervals do not include that training variance. With two seeds we cannot tell a small real effect from run-to-run noise.
+
+**Why did accuracy not improve more?** The untuned model's 4-shot GSM8K score in the Qwen2.5 report (about 41.6%) is higher than our fine-tuned scores. The protocols differ, so this is not a clean comparison, but it suggests that supervised fine-tuning on 7k terse GSM8K solutions mainly taught the answer *format* (`####`, stopping at end-of-text) and did not add much math ability. Qwen models were also likely exposed to math data during pretraining. We did not test this directly (see Next steps).
 
 **Cost trade-off.**
 - Memory fell from 10.6 GB to 4.4 GB to 3.1 GB.
@@ -209,29 +255,35 @@ The example shows the two behaviors that drive the base-model result: no `####` 
 - Every tuned model lost MMLU accuracy relative to its matching base. Full lost the most (−5.44; the only interval that excludes zero), and LoRA the least (−2.28).
 - This ordering is consistent with "LoRA learns less and forgets less," but the LoRA-vs-Full gap (+3.16, [−0.53, +6.84]) is not conclusive on 285 questions.
 - The NF4 control changes the QLoRA story: the untuned 4-bit base already loses 5.61 points. QLoRA's additional loss from fine-tuning (−3.68) is of the same order as LoRA's (−2.28) and not distinguishable from zero.
-- **Caveat:** Full's checkpoints chose "A" on 34–35% of questions, while "A" is correct on only 22% of the sample (FP16 base: 20%). Part of Full's drop may be a shift in answer-letter preference under zero-shot letter scoring, not lost knowledge.
+- **Letter-preference caveat.** All tuned models pick "A" more often than the base (Full 34–35% of questions, vs. 22.5% correct and 19.6% for the FP16 base; QLoRA and LoRA seed 0 also over-pick it). After a post-hoc correction for per-letter preference, the drops shrink (Full −3.86, LoRA −0.88, QLoRA −1.75 vs. NF4) and the ordering is unchanged (Table 6). Part of the raw drop is therefore answer-letter bias, not lost knowledge, but we cannot say how much.
 
 **Full fine-tuning's epoch-2 validation-loss rise** is consistent with mild overfitting. However, we evaluated only final-epoch checkpoints, so we cannot tell whether it cost test accuracy or retention.
 
-## 5. Limitations and future work
+## 6. Conclusions, limitations and future work
+
+**Conclusions.**
+- Under identical data, prompts, budget and seeds, Full fine-tuning, LoRA and QLoRA reached similar GSM8K accuracy (34–36%) on a 0.5B model. We could not establish a ranking.
+- The methods differ clearly in cost: LoRA used about 40% of Full's training memory and QLoRA about 30%, with 1.8% of the trainable parameters. They did not save wall-clock time on our hardware.
+- Math fine-tuning was associated with a small loss on a general-knowledge proxy. It was largest for Full and smallest for LoRA, and for QLoRA much of the gap came from 4-bit quantization itself. These retention differences are suggestive, not conclusive.
+- For the course: the project shows why evaluation design matters. The untuned base scored 0% or 22% depending on scoring rule, validation loss did not track test accuracy, and a letter-preference artifact affected a multiple-choice proxy.
 
 **Limitations (claim boundaries).**
 - One 0.5B base model, one task, two seeds per method, and untuned learning rates. A different learning rate could change the ranking, and results may not transfer to larger models.
 - GSM8K differences between methods are within sampling and seed noise. We do not claim a ranking.
 - The FP16-base GSM8K reference depends almost entirely on answer format and on the scoring rule (0% vs 22%). It is not an estimate of the base model's math ability.
-- MMLU-285 is a small, zero-shot, letter-likelihood proxy (±≈5-point intervals), not full MMLU. Letter-preference shifts may confound it.
-- Memory and time are training-time measurements. Time comes from shared Colab sessions, and inference memory was not measured.
+- MMLU-285 is a small, zero-shot, letter-likelihood proxy (±≈5-point intervals), not full MMLU. The letter-bias correction is post hoc and has no interval.
+- Memory and time are training-time measurements. Time comes from shared Colab sessions (the same method varied by up to about 15% between seeds), and inference memory was not measured.
 - Qwen base models were likely exposed to math data in pretraining. That could compress the differences between methods.
 
 **Next steps.**
 1. **Enlarge the MMLU sample**, e.g. 20 per subject (1,140 items, a new versioned run), to resolve whether LoRA and QLoRA lose any retention. At the observed throughput (about 0.6 min per 285 questions on a T4), this costs roughly 20 GPU-minutes.
-2. **Make the base reference meaningful** with a few-shot prompt that demonstrates the `#### answer` format, scored by the official rule.
-3. **Add seeds and a small learning-rate sweep per method** to separate method effects from tuning effects.
+2. **Make the base reference meaningful** with a few-shot prompt that demonstrates the `#### answer` format, scored by the official rule, so it can be compared with the Qwen report's 4-shot number.
+3. **Add seeds and a small learning-rate sweep per method** to separate method effects from tuning effects and to estimate training variance directly.
 4. **Evaluate epoch-1 checkpoints** (requires saving them) to test the overfitting hypothesis directly.
 5. **Measure inference memory and latency, and profile training,** on a dedicated GPU.
 6. **Repeat at 1.5B–3B** to see whether the accuracy parity holds as capacity grows.
 
-## 6. Repository layout
+## 7. Repository layout
 
 ```
 README.md
@@ -248,6 +300,7 @@ eval/                                 frozen evaluator that produced every test 
 eval-smoke/                           validation-gate code used only for the 12-question smoke run
 scripts/
   supplementary_analysis.py           official-rule rescoring and bootstrap intervals (CPU)
+  extra_analysis.py                   terminated-only accuracy, seed agreement, MMLU letter bias (CPU)
   make_final_figures.py               the three figures in results/figures
 results/
   training_summary.csv                per-run training cost and validation loss
@@ -255,18 +308,21 @@ results/
     scores.csv, mmlu_differences.csv              per-run and mean accuracies; MMLU contrasts
     gsm8k_scoring_sensitivity.csv                 official rule vs frozen parser, per run
     paired_bootstrap_ci.csv                       Table 4
+    gsm8k_terminated_accuracy.csv                 Table 5a
+    gsm8k_seed_agreement.csv                      Table 5b
+    mmlu_letter_bias.csv                          Table 6
     gsm-<method>-<seed>.jsonl / .json             per-question GSM8K outputs and run manifests
     mmlu-<method>-<seed>.jsonl / .json            per-question MMLU scores and run manifests
     attempts.jsonl                                command, exit code and duration of each test run
     length.json                                   validation answer lengths behind the 512-token cap
-    example.json                                  the worked example in Section 3.6
+    example.json                                  the worked example in Section 4.7
     smoke/                                        validation smoke rows, manifests and attempts
   figures/                            figure_task_cost, figure_mmlu_controls, figure_validation_loss (.png/.svg)
 ```
 
 Checkpoints (about 1 GB each for Full) are not stored here because of their size.
 
-## 7. Setup and reproduction
+## 8. Setup and reproduction
 
 **Training** (Colab T4; set `--root` to your Drive folder):
 ```bash
@@ -290,25 +346,25 @@ On one T4, the full test stage took about 3.5 hours of compute. Interrupted runs
 **Analysis only** (no GPU, from the committed outputs):
 ```bash
 pip install numpy matplotlib
-python scripts/supplementary_analysis.py results/evaluation
+python scripts/supplementary_analysis.py results/evaluation   # bootstrap intervals, official-rule rescoring
+python scripts/extra_analysis.py results/evaluation           # Tables 5a, 5b, 6
 mkdir -p scripts/figure_data && cp results/evaluation/scores.csv results/training_summary.csv scripts/figure_data/
 python scripts/make_final_figures.py      # writes scripts/figures/*.png and *.svg
 ```
 
-## 8. Team contributions
+## 9. Team contributions
 
 | Person | Contributions |
 |---|---|
 | Josh Giobbi | Training pipeline (`train.py`), six training runs, parameter/memory/time/validation-loss logging, training sections of this README |
 | Qinxia Wang | Evaluation harness and validation gate, GSM8K and MMLU inference for all models including the NF4 control, scoring audit, result tables, figures, evaluation and results sections |
-| Both | Project design and discussion; repository and recorded presentation are pending |
+| Both | Project design and discussion; repository and recorded presentation |
 
+**Use of generative AI.** AI assistants (OpenAI Codex and Anthropic Claude) helped write and review evaluation code, analysis scripts and documentation. The reported numbers are derived from the saved outputs and analysis code in this repository, and the team reviewed them.
 
-**Use of generative AI.** AI assistants (OpenAI Codex and Anthropic Claude) helped write and review evaluation code and documentation. The reported numbers are derived from the saved outputs and analysis code in this repository; team review is pending.
+## 10. Sources and licenses
 
-## 9. Sources and licenses
-
-- Qwen Team. [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B) model card; license **Apache-2.0**. Qwen2.5 Technical Report, arXiv:2412.15115.
+- Qwen Team. [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B) model card; license **Apache-2.0**. Qwen2.5 Technical Report, arXiv:2412.15115 (source of the 4-shot GSM8K figure cited above).
 - Cobbe et al. (2021). *Training Verifiers to Solve Math Word Problems*. arXiv:2110.14168. [GSM8K dataset](https://huggingface.co/datasets/openai/gsm8k), license **MIT**. Official scoring rule from [openai/grade-school-math](https://github.com/openai/grade-school-math).
 - Hendrycks et al. (2021). *Measuring Massive Multitask Language Understanding*. ICLR 2021. [cais/mmlu](https://huggingface.co/datasets/cais/mmlu), license **MIT**.
 - Hu et al. (2021). *LoRA: Low-Rank Adaptation of Large Language Models*. arXiv:2106.09685.

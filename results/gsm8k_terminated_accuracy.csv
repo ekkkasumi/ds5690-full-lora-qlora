@@ -1,0 +1,10 @@
+method,seed,n,hit_cap,acc_all,acc_terminated,correct_among_capped
+full,0,1319,15,35.71,36.12,0
+full,1,1319,19,36.69,37.23,0
+full,mean,1319,,36.2,36.68,
+lora,0,1319,27,34.8,35.53,0
+lora,1,1319,36,35.63,36.63,0
+lora,mean,1319,,35.22,36.08,
+qlora,0,1319,40,34.12,35.18,0
+qlora,1,1319,26,34.65,35.34,0
+qlora,mean,1319,,34.38,35.26,
